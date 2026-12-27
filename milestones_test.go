@@ -10,6 +10,24 @@ import (
 	"github.com/pavelanni/field-day-go/visitorstore"
 )
 
+func TestVisitorMilestonesUnavailable(t *testing.T) {
+	server, err := NewServer(filepath.Join(t.TempDir(), "visitors.db"), "", "2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		w := httptest.NewRecorder()
+		server.newVisitorHandler(w, httptest.NewRequest(method, "/new", nil))
+		if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "to go") {
+			t.Errorf("%s: expected 500 without milestones, got %d", method, w.Code)
+		}
+	}
+}
+
 func TestVisitorMilestones(t *testing.T) {
 	server, err := NewServer(filepath.Join(t.TempDir(), "visitors.db"), "", "2026")
 	if err != nil {

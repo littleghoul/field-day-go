@@ -262,12 +262,14 @@ func (s *Server) newVisitorHandler(w http.ResponseWriter, r *http.Request) {
 	// Validate fields
 	if err := v.Validate(); err != nil {
 		if valErr, ok := err.(*visitorstore.ValidationError); ok {
-			w.WriteHeader(http.StatusBadRequest)
 			tmpl := s.templates["new"]
 			totalVisitors, err := s.store.TotalVisitors()
 			if err != nil {
+				http.Error(w, "Failed to get totals", http.StatusInternalServerError)
 				log.Printf("newVisitorHandler totals error on validation re-render: %v", err)
+				return
 			}
+			w.WriteHeader(http.StatusBadRequest)
 			data := s.registrationData(totalVisitors)
 			data["Error"] = valErr.Error()
 			if err := tmpl.ExecuteTemplate(w, "tailwind", data); err != nil {
