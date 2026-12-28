@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,6 +30,21 @@ func TestVisitorMilestonesUnavailable(t *testing.T) {
 	}
 }
 
+var (
+	rowPattern = regexp.MustCompile(`(?s)<tr.*?</tr>`)
+	tagPattern = regexp.MustCompile(`<[^>]*>`)
+)
+
+// milestoneRows returns the text of each table row with tags and extra whitespace removed.
+func milestoneRows(body string) []string {
+	var rows []string
+	for _, row := range rowPattern.FindAllString(body, -1) {
+		text := tagPattern.ReplaceAllString(row, " ")
+		rows = append(rows, strings.Join(strings.Fields(text), " "))
+	}
+	return rows
+}
+
 func TestVisitorMilestones(t *testing.T) {
 	server, err := NewServer(filepath.Join(t.TempDir(), "visitors.db"), "", "2026")
 	if err != nil {
@@ -35,18 +52,27 @@ func TestVisitorMilestones(t *testing.T) {
 	}
 	defer server.store.Close()
 
+	years := []string{
+		"2021 141 (#2 nationwide)",
+		"2022 111 (#4 nationwide)",
+		"2023 132 (#3 nationwide)",
+		"2024 96 (#11 nationwide)",
+		"2025 114 (#7 nationwide)",
+	}
+
 	count := 0
 	for _, tc := range []struct {
-		total    int
-		method   string
-		status   int
-		messages []string
+		total   int
+		method  string
+		status  int
+		states  []string // one per entry in years
+		heading string   // empty when no total is matched exactly
 	}{
-		{0, http.MethodGet, 200, []string{"114 to go", "96 to go"}},
-		{113, http.MethodGet, 200, []string{"1 to go", "Reached", "19 to go"}},
-		{114, http.MethodGet, 200, []string{"We reached the 2025 total!", "18 to go"}},
-		{114, http.MethodPost, 400, []string{"We reached the 2025 total!", "18 to go"}},
-		{142, http.MethodGet, 200, []string{"Reached"}},
+		{0, http.MethodGet, 200, []string{"141 to go", "111 to go", "132 to go", "96 to go", "114 to go"}, ""},
+		{113, http.MethodGet, 200, []string{"28 to go", "Reached", "19 to go", "Reached", "1 to go"}, ""},
+		{114, http.MethodGet, 200, []string{"27 to go", "Reached", "18 to go", "Reached", "Reached"}, "We reached the 2025 total!"},
+		{114, http.MethodPost, 400, []string{"27 to go", "Reached", "18 to go", "Reached", "Reached"}, "We reached the 2025 total!"},
+		{142, http.MethodGet, 200, []string{"Reached", "Reached", "Reached", "Reached", "Reached"}, ""},
 	} {
 		for count < tc.total {
 			if err := server.store.SaveVisitor(visitorstore.Visitor{FirstName: "Test"}); err != nil {
@@ -60,13 +86,21 @@ func TestVisitorMilestones(t *testing.T) {
 			t.Fatalf("%s at %d: got %d", tc.method, count, w.Code)
 		}
 		body := w.Body.String()
-		for _, msg := range tc.messages {
-			if !strings.Contains(body, msg) {
-				t.Errorf("%s at %d: missing %q", tc.method, count, msg)
-			}
+
+		var want []string
+		for i, year := range years {
+			want = append(want, year+" "+tc.states[i])
 		}
-		if count == 142 && (strings.Contains(body, "to go") || strings.Count(body, "Reached") != 5) {
-			t.Error("all five milestones should be marked reached")
+		if got := milestoneRows(body); !slices.Equal(got, want) {
+			t.Errorf("%s at %d: rows\n got %q\nwant %q", tc.method, count, got, want)
+		}
+
+		headings := strings.Count(body, "We reached the")
+		if tc.heading == "" && headings != 0 {
+			t.Errorf("%s at %d: unexpected milestone heading", tc.method, count)
+		}
+		if tc.heading != "" && (headings != 1 || !strings.Contains(body, tc.heading)) {
+			t.Errorf("%s at %d: want only heading %q", tc.method, count, tc.heading)
 		}
 	}
 }
